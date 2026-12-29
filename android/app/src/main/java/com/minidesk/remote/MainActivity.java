@@ -24,6 +24,7 @@ import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -52,6 +53,8 @@ public class MainActivity extends Activity {
 
     private static final String PREFS_NAME = "minidesk_prefs";
     private static final String KEY_LAST_ADDR = "last_addr";
+    private static final String KEY_LAST_PIN = "last_pin";
+    private static final String KEY_REMEMBER_PIN = "remember_pin";
     private static final String KEY_DECK_BUTTONS = "stream_deck_buttons";
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -62,6 +65,7 @@ public class MainActivity extends Activity {
 
     private EditText addrInput;
     private EditText pinInput;
+    private CheckBox rememberPinBox;
     private TextView errorText;
     private Button connectBtn;
 
@@ -285,11 +289,25 @@ public class MainActivity extends Activity {
         pinInput.setInputType(InputType.TYPE_CLASS_NUMBER);
         pinInput.setBackground(roundedBox("#0F172A", "#475569", 10));
         pinInput.setPadding(dp(12), dp(12), dp(12), dp(12));
+        boolean remPin = prefs.getBoolean(KEY_REMEMBER_PIN, true);
+        if (remPin) {
+            pinInput.setText(prefs.getString(KEY_LAST_PIN, ""));
+        }
         LinearLayout.LayoutParams lpPin = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lpPin.topMargin = dp(6);
-        lpPin.bottomMargin = dp(14);
+        lpPin.bottomMargin = dp(8);
         card.addView(pinInput, lpPin);
+
+        rememberPinBox = new CheckBox(this);
+        rememberPinBox.setText("記住 PIN 碼（不小心關掉 App 可直接重連）");
+        rememberPinBox.setTextColor(Color.parseColor("#CBD5E1"));
+        rememberPinBox.setTextSize(12);
+        rememberPinBox.setChecked(remPin);
+        LinearLayout.LayoutParams lpRem = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lpRem.bottomMargin = dp(12);
+        card.addView(rememberPinBox, lpRem);
 
         errorText = new TextView(this);
         errorText.setTextColor(Color.parseColor("#FCA5A5"));
@@ -319,7 +337,7 @@ public class MainActivity extends Activity {
         outer.addView(tip);
 
         Button updateBtn = new Button(this);
-        updateBtn.setText("🔄 檢查 App 更新 (目前 v1.1.0)");
+        updateBtn.setText("🔄 檢查 App 更新 (目前 v1.2.0)");
         updateBtn.setTextColor(Color.parseColor("#CBD5E1"));
         updateBtn.setTextSize(13);
         updateBtn.setAllCaps(false);
@@ -340,8 +358,8 @@ public class MainActivity extends Activity {
     }
 
     private void checkAppUpdate(final Button updateBtn) {
-        final int currentCode = 2;
-        final String currentName = "1.1.0";
+        final int currentCode = 3;
+        final String currentName = "1.2.0";
         final String jsonUrl = "https://raw.githubusercontent.com/lyc-8900/MiniDesk/main/version.json";
         updateBtn.setEnabled(false);
         updateBtn.setText("正在檢查更新…");
@@ -1171,9 +1189,12 @@ public class MainActivity extends Activity {
                     throw new RuntimeException("HTTP " + code);
                 }
 
+                boolean savePin = rememberPinBox != null && rememberPinBox.isChecked();
                 getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                         .edit()
                         .putString(KEY_LAST_ADDR, finalAddr)
+                        .putBoolean(KEY_REMEMBER_PIN, savePin)
+                        .putString(KEY_LAST_PIN, savePin ? pin : "")
                         .apply();
 
                 baseUrl = targetUrl;

@@ -379,7 +379,7 @@ def run_gui():
         ttk.Label(row, text=f"{ip}:{PORT}", font=("Consolas", 11, "bold")).pack(side="right")
 
     # PIN Box
-    pin_box = ttk.LabelFrame(frame, text=" 4 位數安全 PIN 碼 ", padding=10)
+    pin_box = ttk.LabelFrame(frame, text=" 4 位數安全 PIN 碼（已固定記住，重開不變） ", padding=10)
     pin_box.pack(fill="x", pady=(0, 10))
     pin_var = tk.StringVar(value=STATE.pin)
     pin_row = ttk.Frame(pin_box)
@@ -388,9 +388,21 @@ def run_gui():
 
     def on_regen():
         pin_var.set(STATE.regenerate_pin())
-        status_var.set("已更換新 PIN 碼")
+        status_var.set("已更換並記住新 PIN 碼")
 
-    ttk.Button(pin_row, text="換一組 PIN", command=on_regen).pack(side="right")
+    def on_custom_pin():
+        from tkinter import simpledialog, messagebox
+        val = simpledialog.askstring("自訂 PIN 碼", "請輸入你想要的 4 位數數字：", parent=root)
+        if val is None:
+            return
+        if STATE.set_custom_pin(val):
+            pin_var.set(STATE.pin)
+            status_var.set(f"已將固定 PIN 碼改為 {STATE.pin}")
+        else:
+            messagebox.showerror("格式錯誤", "請輸入剛好 4 位數字喔！")
+
+    ttk.Button(pin_row, text="換隨機", command=on_regen).pack(side="right", padx=(6, 0))
+    ttk.Button(pin_row, text="自訂 PIN", command=on_custom_pin).pack(side="right")
 
     # Control toggle
     allow_var = tk.BooleanVar(value=True)
