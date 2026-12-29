@@ -12,7 +12,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-PC_VERSION = "1.2.1"
+PC_VERSION = "1.3.0"
 UPDATE_JSON_URL = "https://raw.githubusercontent.com/lyc-8900/MiniDesk/main/version.json"
 
 try:
@@ -24,6 +24,11 @@ except ImportError as exc:
     print("請先執行「一鍵安裝並啟動.bat」，或手動執行：")
     print("  pip install mss pillow pyautogui")
     sys.exit(1)
+
+try:
+    import pygetwindow as gw
+except Exception:
+    gw = None
 
 if sys.platform == "win32":
     try:
@@ -86,6 +91,111 @@ def copy_to_windows_clipboard(text: str):
     else:
         # Fallback for testing on Linux/macOS
         pass
+
+
+def ensure_pycaw_async():
+    if sys.platform != "win32":
+        return
+    try:
+        import pycaw  # noqa: F401
+        return
+    except ImportError:
+        pass
+
+    def _install():
+        try:
+            subprocess.run(
+                [sys.executable, "-m", "pip", "install", "--quiet", "pycaw", "comtypes"],
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except Exception:
+            pass
+
+    threading.Thread(target=_install, daemon=True).start()
+
+
+def get_volume_info():
+    """Return (volume_0_100, is_muted) on Windows via pycaw, or (-1, False) if unavailable."""
+    if sys.platform != "win32":
+        return -1, False
+    try:
+        import comtypes
+        from ctypes import cast, POINTER
+        from comtypes import CLSCTX_ALL
+        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+
+        comtypes.CoInitialize()
+        try:
+            devices = AudioUtilities.GetSpeakers()
+            interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+            volume = cast(interface, POINTER(IAudioEndpointVolume))
+            level = int(round(volume.GetMasterVolumeLevelScalar() * 100))
+            muted = bool(volume.GetMute())
+            return max(0, min(100, level)), muted
+        finally:
+            comtypes.CoUninitialize()
+    except Exception:
+        return -1, False
+
+
+def set_volume_level(pct: int):
+    if sys.platform != "win32":
+        return
+    try:
+        import comtypes
+        from ctypes import cast, POINTER
+        from comtypes import CLSCTX_ALL
+        from pycaw.pycaw import AudioUtilities, IAudioEndpointVolume
+
+        pct = max(0, min(100, int(pct)))
+        comtypes.CoInitialize()
+        try:
+            devices = AudioUtilities.GetSpeakers()
+            interface = devices.Activate(IAudioEndpointVolume._iid_, CLSCTX_ALL, None)
+            volume = cast(interface, POINTER(IAudioEndpointVolume))
+            volume.SetMasterVolumeLevelScalar(pct / 100.0, None)
+            if pct > 0 and volume.GetMute():
+                volume.SetMute(0, None)
+        finally:
+            comtypes.CoUninitialize()
+    except Exception:
+        pass
+
+
+def get_now_playing() -> str:
+    """Detect currently playing song from Spotify Web/PWA or YouTube window titles."""
+    if gw is None:
+        return ""
+    try:
+        titles = gw.getAllTitles()
+    except Exception:
+        return ""
+
+    for raw in titles:
+        t = (raw or "").strip()
+        if not t:
+            continue
+        clean = t
+        for suffix in (" - Google Chrome", " - Microsoft\u200b Edge", " - Microsoft Edge", " - Brave", " - Firefox"):
+            if clean.endswith(suffix):
+                clean = clean[:-len(suffix)].strip()
+
+        lower = clean.lower()
+        if lower in ("spotify", "spotify free", "spotify premium") or "web player" in lower:
+            continue
+        if "spotify" in lower and (" - " in clean or " · " in clean):
+            return clean
+        if " · " in clean and len(clean) < 120:
+            return f"{clean} (Spotify)"
+
+    for raw in titles:
+        t = (raw or "").strip()
+        if " - YouTube" in t:
+            clean = t.split(" - YouTube")[0].strip()
+            if clean and clean.lower() != "youtube":
+                return f"{clean} (YouTube)"
+    return ""
 
 
 class HostState:
@@ -174,6 +284,17 @@ class MiniDeskHandler(BaseHTTPRequestHandler):
                 "width": sw,
                 "height": sh,
                 "allow_control": STATE.allow_control,
+            })
+            return
+
+        if parsed.path == "/status":
+            vol, muted = get_volume_info()
+            song = get_now_playing()
+            self._send_json(200, {
+                "ok": True,
+                "volume": vol,
+                "muted": muted,
+                "now_playing": song,
             })
             return
 
@@ -329,11 +450,17 @@ class MiniDeskHandler(BaseHTTPRequestHandler):
                         "explorer": ["explorer.exe"],
                         "chrome": ["cmd", "/c", "start", "", "chrome"],
                         "discord": ["cmd", "/c", "start", "", "discord:"],
-                        "spotify": ["cmd", "/c", "start", "", "spotify:"],
                     }
-                    if app in app_cmds:
+                    if app == "spotify":
+                        webbrowser.open("https://open.spotify.com")
+                        STATE.log("Stream Deck 開啟 Spotify 網頁版")
+                    elif app in app_cmds:
                         subprocess.Popen(app_cmds[app], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                         STATE.log(f"Stream Deck 開啟程式：{app}")
+            elif action == "set_volume":
+                level = int(data.get("level", 50))
+                set_volume_level(level)
+                STATE.log(f"調整電腦音量：{level}%")
             self._send_json(200, {"ok": True})
         except Exception as e:
             self._send_json(500, {"ok": False, "error": str(e)})
@@ -507,6 +634,7 @@ def run_gui():
 
 
 if __name__ == "__main__":
+    ensure_pycaw_async()
     t = threading.Thread(target=start_server, daemon=True)
     t.start()
     run_gui()

@@ -17,6 +17,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -30,6 +31,7 @@ import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -45,7 +47,9 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -78,6 +82,10 @@ public class MainActivity extends Activity {
     private LinearLayout deckModePane;
     private LinearLayout deckGridContainer;
     private Button deckEditBtn;
+    private TextView nowPlayingText;
+    private TextView volumeLabel;
+    private SeekBar volumeSeekBar;
+    private boolean userSeekingVolume = false;
     private ImageView screenView;
 
     private volatile boolean connected = false;
@@ -89,18 +97,19 @@ public class MainActivity extends Activity {
     private boolean isDeckEditMode = false;
     private boolean forceLandscape = false;
 
-    // Stream Deck items
     private static class DeckItem {
         String label;
-        String type;   // media, hotkey, open_url, open_app, text
-        String value;  // e.g. volup, ctrl+c, https://..., calc, hello
-        String color;  // hex
+        String type;
+        String value;
+        String color;
+        String group;
 
-        DeckItem(String label, String type, String value, String color) {
+        DeckItem(String label, String type, String value, String color, String group) {
             this.label = label;
             this.type = type;
             this.value = value;
             this.color = color;
+            this.group = group;
         }
 
         JSONObject toJson() {
@@ -110,17 +119,26 @@ public class MainActivity extends Activity {
                 j.put("type", type);
                 j.put("value", value);
                 j.put("color", color);
+                j.put("group", group);
             } catch (Exception ignored) {
             }
             return j;
         }
 
         static DeckItem fromJson(JSONObject j) {
+            String t = j.optString("type", "hotkey");
+            String g = j.optString("group", "");
+            if (g.isEmpty()) {
+                if ("media".equals(t)) g = "🔊 音量與媒體";
+                else if ("open_url".equals(t) || "open_app".equals(t)) g = "🚀 程式與網頁";
+                else g = "⌨️ 常用快捷鍵";
+            }
             return new DeckItem(
                     j.optString("label", "按鈕"),
-                    j.optString("type", "hotkey"),
+                    t,
                     j.optString("value", "ctrl+c"),
-                    j.optString("color", "#2563EB")
+                    j.optString("color", "#2563EB"),
+                    g
             );
         }
     }
@@ -329,7 +347,7 @@ public class MainActivity extends Activity {
         outer.addView(card);
 
         TextView tip = new TextView(this);
-        tip.setText("💡 連線後可隨時切換：\n• 🖥️ 電腦畫面：單指點擊/拖曳、雙指放大縮小\n• 🎛️ Stream Deck：自訂大顆快捷鍵、音量、一鍵開程式\n• 支援直向與橫向自由切換！");
+        tip.setText("💡 連線後可隨時切換：\n• 🖥️ 電腦畫面：單指點擊/拖曳、雙指放大縮小\n• 🎛️ Stream Deck：分類排版、即時音量與歌曲顯示\n• 支援直向與橫向自由切換！");
         tip.setTextColor(Color.parseColor("#94A3B8"));
         tip.setTextSize(12);
         tip.setLineSpacing(dp(4), 1f);
@@ -337,7 +355,7 @@ public class MainActivity extends Activity {
         outer.addView(tip);
 
         Button updateBtn = new Button(this);
-        updateBtn.setText("🔄 檢查 App 更新 (目前 v1.2.0)");
+        updateBtn.setText("🔄 檢查 App 更新 (目前 v1.3.0)");
         updateBtn.setTextColor(Color.parseColor("#CBD5E1"));
         updateBtn.setTextSize(13);
         updateBtn.setAllCaps(false);
@@ -358,9 +376,9 @@ public class MainActivity extends Activity {
     }
 
     private void checkAppUpdate(final Button updateBtn) {
-        final int currentCode = 3;
-        final String currentName = "1.2.0";
-        final String jsonUrl = "https://raw.githubusercontent.com/lyc-8900/MiniDesk/main/version.json";
+        final int currentCode = 4;
+        final String currentName = "1.3.0";
+        final String jsonUrl = "https://raw.githubusercontent.com/lyc-8900/MiniDesk/main/version.json?t=" + System.currentTimeMillis();
         updateBtn.setEnabled(false);
         updateBtn.setText("正在檢查更新…");
 
@@ -388,11 +406,12 @@ public class MainActivity extends Activity {
                     updateBtn.setEnabled(true);
                     updateBtn.setText("🔄 檢查 App 更新 (目前 v" + currentName + ")");
                     if (latestCode > currentCode && !apkUrl.isEmpty()) {
+                        String bustedApkUrl = apkUrl + (apkUrl.contains("?") ? "&" : "?") + "t=" + System.currentTimeMillis();
                         new AlertDialog.Builder(MainActivity.this)
                                 .setTitle("發現新版本 v" + latestName)
                                 .setMessage("目前版本是 v" + currentName + "，是否立即下載新版 APK 安裝？")
                                 .setPositiveButton("下載安裝", (d, w) -> {
-                                    Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl));
+                                    Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(bustedApkUrl));
                                     startActivity(intent);
                                 })
                                 .setNegativeButton("稍後", null)
@@ -513,7 +532,7 @@ public class MainActivity extends Activity {
 
         LinearLayout deckBar = new LinearLayout(this);
         deckBar.setOrientation(LinearLayout.HORIZONTAL);
-        deckBar.setPadding(dp(4), dp(2), dp(4), dp(8));
+        deckBar.setPadding(dp(4), dp(2), dp(4), dp(6));
 
         Button addDeckBtn = makeSmallBtn("＋ 新增按鈕", "#059669", "#FFFFFF");
         addDeckBtn.setOnClickListener(v -> showDeckItemDialog(-1));
@@ -522,10 +541,10 @@ public class MainActivity extends Activity {
         lpAdd.rightMargin = dp(8);
         deckBar.addView(addDeckBtn, lpAdd);
 
-        deckEditBtn = makeSmallBtn("✏️ 編輯：關", "#1E293B", "#F8FAFC");
+        deckEditBtn = makeSmallBtn("✏️ 編輯與排版：關", "#1E293B", "#F8FAFC");
         deckEditBtn.setOnClickListener(v -> {
             isDeckEditMode = !isDeckEditMode;
-            deckEditBtn.setText(isDeckEditMode ? "✏️ 編輯：開 (點按鈕修改)" : "✏️ 編輯：關");
+            deckEditBtn.setText(isDeckEditMode ? "✏️ 編輯中 (點按鈕改分類/順序)" : "✏️ 編輯與排版：關");
             deckEditBtn.setBackground(roundedBox(isDeckEditMode ? "#D97706" : "#1E293B", "#334155", 8));
         });
         LinearLayout.LayoutParams lpEdit = new LinearLayout.LayoutParams(
@@ -539,11 +558,77 @@ public class MainActivity extends Activity {
 
         deckModePane.addView(deckBar);
 
+        // Live Status Card (Now Playing + Computer Volume Slider)
+        LinearLayout statusCard = new LinearLayout(this);
+        statusCard.setOrientation(LinearLayout.VERTICAL);
+        statusCard.setBackground(roundedBox("#1E293B", "#334155", 12));
+        statusCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams lpStat = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lpStat.leftMargin = dp(2);
+        lpStat.rightMargin = dp(2);
+        lpStat.bottomMargin = dp(8);
+
+        nowPlayingText = new TextView(this);
+        nowPlayingText.setText("🎵 目前沒有偵測到播放中的歌曲");
+        nowPlayingText.setTextColor(Color.parseColor("#E2E8F0"));
+        nowPlayingText.setTextSize(13);
+        nowPlayingText.setTypeface(null, Typeface.BOLD);
+        nowPlayingText.setSingleLine(true);
+        nowPlayingText.setEllipsize(TextUtils.TruncateAt.MARQUEE);
+        nowPlayingText.setSelected(true);
+        statusCard.addView(nowPlayingText);
+
+        LinearLayout volRow = new LinearLayout(this);
+        volRow.setOrientation(LinearLayout.HORIZONTAL);
+        volRow.setGravity(Gravity.CENTER_VERTICAL);
+        volRow.setPadding(0, dp(6), 0, 0);
+
+        volumeLabel = new TextView(this);
+        volumeLabel.setText("🔊 音量：--%");
+        volumeLabel.setTextColor(Color.parseColor("#93C5FD"));
+        volumeLabel.setTextSize(12);
+        volRow.addView(volumeLabel);
+
+        volumeSeekBar = new SeekBar(this);
+        volumeSeekBar.setMax(100);
+        volumeSeekBar.setProgress(50);
+        volumeSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (fromUser) {
+                    volumeLabel.setText("🔊 音量：" + progress + "%");
+                }
+            }
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+                userSeekingVolume = true;
+            }
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                userSeekingVolume = false;
+                try {
+                    JSONObject j = new JSONObject();
+                    j.put("type", "set_volume");
+                    j.put("level", seekBar.getProgress());
+                    sendInput(j);
+                } catch (Exception ignored) {
+                }
+            }
+        });
+        LinearLayout.LayoutParams lpSeek = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lpSeek.leftMargin = dp(8);
+        volRow.addView(volumeSeekBar, lpSeek);
+
+        statusCard.addView(volRow);
+        deckModePane.addView(statusCard, lpStat);
+
         ScrollView deckScroll = new ScrollView(this);
         deckScroll.setFillViewport(true);
         deckGridContainer = new LinearLayout(this);
         deckGridContainer.setOrientation(LinearLayout.VERTICAL);
-        deckGridContainer.setPadding(dp(2), dp(2), dp(2), dp(12));
+        deckGridContainer.setPadding(dp(2), dp(2), dp(2), dp(14));
         deckScroll.addView(deckGridContainer);
         deckModePane.addView(deckScroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -591,24 +676,26 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    // ---- Stream Deck Storage & Grid ----
+    // ---- Stream Deck Storage & Grouped Grid ----
     private void loadDefaultDeck() {
         deckItems.clear();
-        deckItems.add(new DeckItem("🔊 音量＋", "media", "volup", "#0284C7"));
-        deckItems.add(new DeckItem("🔉 音量－", "media", "voldown", "#0284C7"));
-        deckItems.add(new DeckItem("🔇 靜音", "media", "volmute", "#0369A1"));
-        deckItems.add(new DeckItem("⏯️ 播放/暫停", "media", "playpause", "#0D9488"));
-        deckItems.add(new DeckItem("⏭️ 下一首", "media", "nexttrack", "#0D9488"));
-        deckItems.add(new DeckItem("📋 複製", "hotkey", "ctrl+c", "#4F46E5"));
-        deckItems.add(new DeckItem("📌 貼上", "hotkey", "ctrl+v", "#4F46E5"));
-        deckItems.add(new DeckItem("↩️ 復原", "hotkey", "ctrl+z", "#6366F1"));
-        deckItems.add(new DeckItem("✂️ 截圖", "hotkey", "win+shift+s", "#7C3AED"));
-        deckItems.add(new DeckItem("🔄 切視窗", "hotkey", "alt+tab", "#7C3AED"));
-        deckItems.add(new DeckItem("🏠 回桌面", "hotkey", "win+d", "#9333EA"));
-        deckItems.add(new DeckItem("🔒 鎖定電腦", "hotkey", "win+l", "#DC2626"));
-        deckItems.add(new DeckItem("▶️ YouTube", "open_url", "https://www.youtube.com", "#E11D48"));
-        deckItems.add(new DeckItem("💬 Discord", "open_app", "discord", "#5865F2"));
-        deckItems.add(new DeckItem("🎵 Spotify", "open_app", "spotify", "#16A34A"));
+        deckItems.add(new DeckItem("🔊 音量＋", "media", "volup", "#0284C7", "🔊 音量與媒體"));
+        deckItems.add(new DeckItem("🔉 音量－", "media", "voldown", "#0284C7", "🔊 音量與媒體"));
+        deckItems.add(new DeckItem("🔇 靜音", "media", "volmute", "#0369A1", "🔊 音量與媒體"));
+        deckItems.add(new DeckItem("⏯️ 播放/暫停", "media", "playpause", "#0D9488", "🔊 音量與媒體"));
+        deckItems.add(new DeckItem("⏭️ 下一首", "media", "nexttrack", "#0D9488", "🔊 音量與媒體"));
+
+        deckItems.add(new DeckItem("📋 複製", "hotkey", "ctrl+c", "#4F46E5", "⌨️ 常用快捷鍵"));
+        deckItems.add(new DeckItem("📌 貼上", "hotkey", "ctrl+v", "#4F46E5", "⌨️ 常用快捷鍵"));
+        deckItems.add(new DeckItem("↩️ 復原", "hotkey", "ctrl+z", "#6366F1", "⌨️ 常用快捷鍵"));
+        deckItems.add(new DeckItem("✂️ 截圖", "hotkey", "win+shift+s", "#7C3AED", "⌨️ 常用快捷鍵"));
+        deckItems.add(new DeckItem("🔄 切視窗", "hotkey", "alt+tab", "#7C3AED", "⌨️ 常用快捷鍵"));
+        deckItems.add(new DeckItem("🏠 回桌面", "hotkey", "win+d", "#9333EA", "⌨️ 常用快捷鍵"));
+        deckItems.add(new DeckItem("🔒 鎖定電腦", "hotkey", "win+l", "#DC2626", "⌨️ 常用快捷鍵"));
+
+        deckItems.add(new DeckItem("🎵 Spotify 網頁", "open_url", "https://open.spotify.com", "#16A34A", "🚀 程式與網頁"));
+        deckItems.add(new DeckItem("▶️ YouTube", "open_url", "https://www.youtube.com", "#E11D48", "🚀 程式與網頁"));
+        deckItems.add(new DeckItem("💬 Discord", "open_app", "discord", "#5865F2", "🚀 程式與網頁"));
     }
 
     private void loadDeckItems() {
@@ -647,7 +734,7 @@ public class MainActivity extends Activity {
     private void confirmResetDeck() {
         new AlertDialog.Builder(this)
                 .setTitle("重設按鈕盤")
-                .setMessage("確定要恢復成預設的 15 顆常用按鈕嗎？（你自訂的按鈕會被清掉）")
+                .setMessage("確定要恢復成預設的分類按鈕嗎？（你自訂的按鈕會被清掉）")
                 .setPositiveButton("確定重設", (d, w) -> {
                     loadDefaultDeck();
                     saveDeckItems();
@@ -664,55 +751,85 @@ public class MainActivity extends Activity {
         boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
         int cols = landscape ? 5 : 3;
 
-        LinearLayout currentRow = null;
+        // Group items by category while preserving order
+        Map<String, List<Integer>> groupedIndices = new LinkedHashMap<>();
         for (int i = 0; i < deckItems.size(); i++) {
-            if (i % cols == 0) {
-                currentRow = new LinearLayout(this);
-                currentRow.setOrientation(LinearLayout.HORIZONTAL);
-                LinearLayout.LayoutParams lpRow = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                lpRow.bottomMargin = dp(8);
-                deckGridContainer.addView(currentRow, lpRow);
+            String g = deckItems.get(i).group;
+            if (g == null || g.trim().isEmpty()) g = "✨ 自訂區";
+            if (!groupedIndices.containsKey(g)) {
+                groupedIndices.put(g, new ArrayList<>());
             }
-
-            final int idx = i;
-            final DeckItem item = deckItems.get(i);
-
-            Button b = new Button(this);
-            b.setText(item.label);
-            b.setTextColor(Color.WHITE);
-            b.setTextSize(14);
-            b.setTypeface(null, Typeface.BOLD);
-            b.setAllCaps(false);
-            b.setGravity(Gravity.CENTER);
-            b.setBackground(roundedBox(item.color, "#FFFFFF33", 14));
-            b.setPadding(dp(8), dp(12), dp(8), dp(12));
-            b.setMinimumHeight(dp(landscape ? 68 : 82));
-
-            b.setOnClickListener(v -> {
-                if (isDeckEditMode) {
-                    showDeckItemDialog(idx);
-                } else {
-                    triggerDeckItem(item);
-                }
-            });
-
-            LinearLayout.LayoutParams lpCell = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (i % cols != cols - 1) lpCell.rightMargin = dp(8);
-            currentRow.addView(b, lpCell);
+            groupedIndices.get(g).add(i);
         }
 
-        // Fill trailing empty slots for clean alignment
-        int remainder = deckItems.size() % cols;
-        if (remainder != 0 && currentRow != null) {
-            for (int k = remainder; k < cols; k++) {
-                View empty = new View(this);
-                LinearLayout.LayoutParams lpE = new LinearLayout.LayoutParams(
-                        0, dp(10), 1f);
-                if (k != cols - 1) lpE.rightMargin = dp(8);
-                currentRow.addView(empty, lpE);
+        for (Map.Entry<String, List<Integer>> entry : groupedIndices.entrySet()) {
+            LinearLayout sectionCard = new LinearLayout(this);
+            sectionCard.setOrientation(LinearLayout.VERTICAL);
+            sectionCard.setBackground(roundedBox("#111827", "#1E293B", 14));
+            sectionCard.setPadding(dp(10), dp(10), dp(10), dp(4));
+            LinearLayout.LayoutParams lpSec = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lpSec.bottomMargin = dp(10);
+
+            TextView header = new TextView(this);
+            header.setText(entry.getKey());
+            header.setTextColor(Color.parseColor("#CBD5E1"));
+            header.setTextSize(13);
+            header.setTypeface(null, Typeface.BOLD);
+            header.setPadding(dp(2), 0, 0, dp(8));
+            sectionCard.addView(header);
+
+            List<Integer> indices = entry.getValue();
+            LinearLayout currentRow = null;
+            for (int pos = 0; pos < indices.size(); pos++) {
+                if (pos % cols == 0) {
+                    currentRow = new LinearLayout(this);
+                    currentRow.setOrientation(LinearLayout.HORIZONTAL);
+                    LinearLayout.LayoutParams lpRow = new LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    lpRow.bottomMargin = dp(8);
+                    sectionCard.addView(currentRow, lpRow);
+                }
+
+                final int realIdx = indices.get(pos);
+                final DeckItem item = deckItems.get(realIdx);
+
+                Button b = new Button(this);
+                b.setText(item.label);
+                b.setTextColor(Color.WHITE);
+                b.setTextSize(13);
+                b.setTypeface(null, Typeface.BOLD);
+                b.setAllCaps(false);
+                b.setGravity(Gravity.CENTER);
+                b.setBackground(roundedBox(item.color, "#FFFFFF33", 12));
+                b.setPadding(dp(6), dp(10), dp(6), dp(10));
+                b.setMinimumHeight(dp(landscape ? 62 : 74));
+
+                b.setOnClickListener(v -> {
+                    if (isDeckEditMode) {
+                        showDeckItemDialog(realIdx);
+                    } else {
+                        triggerDeckItem(item);
+                    }
+                });
+
+                LinearLayout.LayoutParams lpCell = new LinearLayout.LayoutParams(
+                        0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                if (pos % cols != cols - 1) lpCell.rightMargin = dp(8);
+                currentRow.addView(b, lpCell);
             }
+
+            int remainder = indices.size() % cols;
+            if (remainder != 0 && currentRow != null) {
+                for (int k = remainder; k < cols; k++) {
+                    View empty = new View(this);
+                    LinearLayout.LayoutParams lpE = new LinearLayout.LayoutParams(0, dp(10), 1f);
+                    if (k != cols - 1) lpE.rightMargin = dp(8);
+                    currentRow.addView(empty, lpE);
+                }
+            }
+
+            deckGridContainer.addView(sectionCard, lpSec);
         }
     }
 
@@ -750,7 +867,9 @@ public class MainActivity extends Activity {
 
     private void showDeckItemDialog(final int editIndex) {
         final boolean isNew = (editIndex < 0);
-        final DeckItem existing = isNew ? new DeckItem("", "hotkey", "ctrl+c", "#2563EB") : deckItems.get(editIndex);
+        final DeckItem existing = isNew
+                ? new DeckItem("", "hotkey", "ctrl+c", "#2563EB", "✨ 自訂區")
+                : deckItems.get(editIndex);
 
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
@@ -764,6 +883,28 @@ public class MainActivity extends Activity {
         nameEt.setHint("例如：開計算機、截圖、靜音");
         nameEt.setText(existing.label);
         form.addView(nameEt);
+
+        TextView lg = new TextView(this);
+        lg.setText("所屬分類區（可自訂名稱，相同名稱會排在同一區）");
+        lg.setPadding(0, dp(8), 0, 0);
+        form.addView(lg);
+
+        final EditText groupEt = new EditText(this);
+        groupEt.setText(existing.group);
+        form.addView(groupEt);
+
+        final String[] groupPresets = {"選擇常用分類…", "🔊 音量與媒體", "⌨️ 常用快捷鍵", "🚀 程式與網頁", "✨ 自訂區"};
+        final Spinner groupSpin = new Spinner(this);
+        groupSpin.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, groupPresets));
+        groupSpin.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (position > 0) groupEt.setText(groupPresets[position]);
+            }
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {}
+        });
+        form.addView(groupSpin);
 
         TextView l2 = new TextView(this);
         l2.setText("動作類型");
@@ -802,8 +943,8 @@ public class MainActivity extends Activity {
         final String[][] presets = {
                 {"volup (音量+)", "voldown (音量-)", "volmute (靜音)", "playpause (播放/暫停)", "nexttrack (下一首)", "prevtrack (上一首)"},
                 {"ctrl+c (複製)", "ctrl+v (貼上)", "ctrl+z (復原)", "win+shift+s (截圖)", "alt+tab (切換視窗)", "win+d (回桌面)", "win+l (鎖定電腦)", "alt+f4 (關閉視窗)"},
-                {"calc (計算機)", "notepad (記事本)", "explorer (檔案總管)", "chrome (Chrome)", "discord (Discord)", "spotify (Spotify)"},
-                {"https://www.youtube.com", "https://www.google.com", "https://chat.openai.com"},
+                {"calc (計算機)", "notepad (記事本)", "explorer (檔案總管)", "chrome (Chrome)", "discord (Discord)", "spotify (Spotify 網頁版)"},
+                {"https://open.spotify.com", "https://www.youtube.com", "https://www.google.com"},
                 {"自行在上方輸入想自動打出的文字"}
         };
 
@@ -811,7 +952,7 @@ public class MainActivity extends Activity {
             int pos = typeSpin.getSelectedItemPosition();
             presetSpin.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, presets[pos]));
             if (pos == 3) {
-                valEt.setHint("輸入網址，例如 https://www.youtube.com");
+                valEt.setHint("輸入網址，例如 https://open.spotify.com");
             } else if (pos == 4) {
                 valEt.setHint("輸入想一鍵打出的文字（支援中文）");
             } else {
@@ -863,6 +1004,45 @@ public class MainActivity extends Activity {
         colorSpin.setSelection(cSel);
         form.addView(colorSpin);
 
+        final AlertDialog[] holder = new AlertDialog[1];
+
+        if (!isNew) {
+            TextView l5 = new TextView(this);
+            l5.setText("調整排版順序");
+            l5.setPadding(0, dp(10), 0, dp(4));
+            form.addView(l5);
+
+            LinearLayout moveRow = new LinearLayout(this);
+            moveRow.setOrientation(LinearLayout.HORIZONTAL);
+            Button moveBackBtn = makeSmallBtn("⬅️ 往前移", "#334155", "#F8FAFC");
+            moveBackBtn.setOnClickListener(v -> {
+                if (editIndex > 0) {
+                    DeckItem tmp = deckItems.get(editIndex - 1);
+                    deckItems.set(editIndex - 1, deckItems.get(editIndex));
+                    deckItems.set(editIndex, tmp);
+                    saveDeckItems();
+                    renderDeckGrid();
+                    if (holder[0] != null) holder[0].dismiss();
+                }
+            });
+            Button moveFwdBtn = makeSmallBtn("➡️ 往後移", "#334155", "#F8FAFC");
+            moveFwdBtn.setOnClickListener(v -> {
+                if (editIndex < deckItems.size() - 1) {
+                    DeckItem tmp = deckItems.get(editIndex + 1);
+                    deckItems.set(editIndex + 1, deckItems.get(editIndex));
+                    deckItems.set(editIndex, tmp);
+                    saveDeckItems();
+                    renderDeckGrid();
+                    if (holder[0] != null) holder[0].dismiss();
+                }
+            });
+            LinearLayout.LayoutParams lpM1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lpM1.rightMargin = dp(8);
+            moveRow.addView(moveBackBtn, lpM1);
+            moveRow.addView(moveFwdBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            form.addView(moveRow);
+        }
+
         ScrollView dlgScroll = new ScrollView(this);
         dlgScroll.addView(form);
 
@@ -871,15 +1051,17 @@ public class MainActivity extends Activity {
                 .setView(dlgScroll)
                 .setPositiveButton("儲存", (d, w) -> {
                     String lbl = nameEt.getText().toString().trim();
+                    String grp = groupEt.getText().toString().trim();
                     String val = valEt.getText().toString().trim();
                     if (lbl.isEmpty()) lbl = "自訂按鈕";
+                    if (grp.isEmpty()) grp = "✨ 自訂區";
                     if (val.isEmpty()) {
                         Toast.makeText(this, "動作內容不能空白喔", Toast.LENGTH_SHORT).show();
                         return;
                     }
                     String tCode = typeCodes[typeSpin.getSelectedItemPosition()];
                     String cHex = colorHexes[colorSpin.getSelectedItemPosition()];
-                    DeckItem updated = new DeckItem(lbl, tCode, val, cHex);
+                    DeckItem updated = new DeckItem(lbl, tCode, val, cHex, grp);
                     if (isNew) {
                         deckItems.add(updated);
                     } else {
@@ -897,7 +1079,7 @@ public class MainActivity extends Activity {
                 renderDeckGrid();
             });
         }
-        builder.show();
+        holder[0] = builder.show();
     }
 
     // ---- Zoom & Direct Screen Touch ----
@@ -1242,13 +1424,47 @@ public class MainActivity extends Activity {
             int failCount = 0;
             while (connected) {
                 if (isDeckMode) {
+                    // Poll live volume & now-playing song while in Stream Deck mode
                     try {
-                        Thread.sleep(200);
-                    } catch (InterruptedException ignored) {
-                        break;
+                        URL url = new URL(baseUrl + "/status?pin=" + currentPin);
+                        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                        conn.setConnectTimeout(2500);
+                        conn.setReadTimeout(2500);
+                        if (conn.getResponseCode() == 200) {
+                            StringBuilder sb = new StringBuilder();
+                            try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                                String line;
+                                while ((line = br.readLine()) != null) sb.append(line);
+                            }
+                            JSONObject st = new JSONObject(sb.toString());
+                            final int vol = st.optInt("volume", -1);
+                            final boolean muted = st.optBoolean("muted", false);
+                            final String song = st.optString("now_playing", "");
+                            failCount = 0;
+                            mainHandler.post(() -> {
+                                if (!connected) return;
+                                if (song.isEmpty()) {
+                                    nowPlayingText.setText("🎵 目前沒有偵測到播放中的歌曲");
+                                } else {
+                                    nowPlayingText.setText("🎵 正在播放：" + song);
+                                }
+                                if (vol >= 0 && !userSeekingVolume) {
+                                    volumeSeekBar.setProgress(vol);
+                                    volumeLabel.setText(muted ? ("🔇 已靜音 (" + vol + "%)") : ("🔊 音量：" + vol + "%"));
+                                }
+                            });
+                        }
+                        Thread.sleep(1300);
+                    } catch (Exception e) {
+                        try {
+                            Thread.sleep(1500);
+                        } catch (InterruptedException ignored) {
+                            break;
+                        }
                     }
                     continue;
                 }
+
                 try {
                     URL url = new URL(baseUrl + "/frame?pin=" + currentPin + "&q=" + jpegQuality);
                     HttpURLConnection conn = (HttpURLConnection) url.openConnection();
