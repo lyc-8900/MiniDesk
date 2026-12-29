@@ -1,0 +1,5 @@
+android/build_out/
+android/debug.keystore
+android/.gradle/
+__pycache__/
+*.pyc
