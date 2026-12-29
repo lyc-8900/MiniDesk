@@ -12,7 +12,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-PC_VERSION = "1.1.0"
+PC_VERSION = "1.2.1"
 UPDATE_JSON_URL = "https://raw.githubusercontent.com/lyc-8900/MiniDesk/main/version.json"
 
 try:
@@ -339,9 +339,13 @@ class MiniDeskHandler(BaseHTTPRequestHandler):
             self._send_json(500, {"ok": False, "error": str(e)})
 
 
+HTTP_SERVER = None
+
+
 def start_server():
-    server = ThreadingHTTPServer(("0.0.0.0", PORT), MiniDeskHandler)
-    server.serve_forever()
+    global HTTP_SERVER
+    HTTP_SERVER = ThreadingHTTPServer(("0.0.0.0", PORT), MiniDeskHandler)
+    HTTP_SERVER.serve_forever()
 
 
 def run_gui():
@@ -431,7 +435,8 @@ def run_gui():
 
         def worker():
             try:
-                req = urllib.request.Request(UPDATE_JSON_URL, headers={"Cache-Control": "no-cache"})
+                bust = int(time.time())
+                req = urllib.request.Request(f"{UPDATE_JSON_URL}?t={bust}", headers={"Cache-Control": "no-cache"})
                 with urllib.request.urlopen(req, timeout=8) as resp:
                     info = json.loads(resp.read().decode("utf-8"))
                 latest = str(info.get("pc_version", PC_VERSION)).strip()
@@ -451,16 +456,29 @@ def run_gui():
 
                     def dl_worker():
                         try:
-                            with urllib.request.urlopen(pc_url, timeout=15) as r2:
+                            sep = "&" if "?" in pc_url else "?"
+                            req2 = urllib.request.Request(f"{pc_url}{sep}t={int(time.time())}", headers={"Cache-Control": "no-cache"})
+                            with urllib.request.urlopen(req2, timeout=15) as r2:
                                 new_code = r2.read()
                             target_path = os.path.abspath(__file__)
                             with open(target_path, "wb") as f:
                                 f.write(new_code)
-                            root.after(0, lambda: (
-                                messagebox.showinfo("更新完成", f"已成功更新到 v{latest}！\n視窗將自動重啟。"),
-                                root.destroy(),
-                                os.execv(sys.executable, [sys.executable, target_path])
-                            ))
+
+                            def restart_app():
+                                messagebox.showinfo("更新完成", f"已成功更新到 v{latest}！\n視窗將自動重啟。")
+                                try:
+                                    if HTTP_SERVER is not None:
+                                        HTTP_SERVER.server_close()
+                                except Exception:
+                                    pass
+                                try:
+                                    root.destroy()
+                                except Exception:
+                                    pass
+                                subprocess.Popen([sys.executable, target_path])
+                                os._exit(0)
+
+                            root.after(0, restart_app)
                         except Exception as ex:
                             root.after(0, lambda: (
                                 status_var.set("更新失敗"),
