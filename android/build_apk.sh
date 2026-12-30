@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-BUILD_TOOLS="/opt/android-sdk/build-tools/35.0.0"
-PLATFORM="/opt/android-sdk/platforms/android-35/android.jar"
+SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/opt/android-sdk}}"
+BUILD_TOOLS="$SDK_ROOT/build-tools/35.0.0"
+PLATFORM="$SDK_ROOT/platforms/android-35/android.jar"
 PROJ_DIR="$(cd "$(dirname "$0")" && pwd)"
 APP_DIR="$PROJ_DIR/app/src/main"
 OUT_DIR="$PROJ_DIR/build_out"
@@ -41,22 +42,20 @@ cp "$OUT_DIR/unaligned.apk" "$OUT_DIR/packaged.apk"
 "$BUILD_TOOLS/zipalign" -f -p 4 "$OUT_DIR/packaged.apk" "$OUT_DIR/aligned.apk"
 
 echo "[6/6] Signing APK..."
-KEYSTORE="$PROJ_DIR/debug.keystore"
-if [ ! -f "$KEYSTORE" ]; then
-  keytool -genkeypair -v -keystore "$KEYSTORE" -storepass android \
-    -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
-    -validity 10000 -dname "CN=MiniDesk,O=Android,C=TW" >/dev/null 2>&1
-fi
-
-FINAL_APK="/home/antigravity/MiniDesk/MiniDesk.apk"
+KEYSTORE="${MINIDESK_KEYSTORE:?Set MINIDESK_KEYSTORE to the existing signing keystore}"
+: "${MINIDESK_STORE_PASS:?Set MINIDESK_STORE_PASS}"
+: "${MINIDESK_KEY_PASS:?Set MINIDESK_KEY_PASS}"
+KEY_ALIAS="${MINIDESK_KEY_ALIAS:-androiddebugkey}"
+FINAL_APK="$PROJ_DIR/../MiniDesk.apk"
 "$BUILD_TOOLS/apksigner" sign \
   --ks "$KEYSTORE" \
-  --ks-pass pass:android \
-  --key-pass pass:android \
-  --ks-key-alias androiddebugkey \
+  --ks-pass env:MINIDESK_STORE_PASS \
+  --key-pass env:MINIDESK_KEY_PASS \
+  --ks-key-alias "$KEY_ALIAS" \
   --out "$FINAL_APK" \
   "$OUT_DIR/aligned.apk"
 
 "$BUILD_TOOLS/apksigner" verify "$FINAL_APK"
 ls -lh "$FINAL_APK"
 echo "APK built successfully: $FINAL_APK"
+
