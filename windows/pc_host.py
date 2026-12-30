@@ -1,7 +1,11 @@
 import io
 import json
 import os
-import random
+import secrets
+import hashlib
+import hmac
+from pathlib import Path
+from collections import deque
 import socket
 import subprocess
 import sys
@@ -12,7 +16,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-PC_VERSION = "1.3.0"
+PC_VERSION = "1.4.0"
 UPDATE_JSON_URL = "https://raw.githubusercontent.com/lyc-8900/MiniDesk/main/version.json"
 
 try:
@@ -200,17 +204,53 @@ def get_now_playing() -> str:
 
 class HostState:
     def __init__(self):
-        self.pin = f"{random.randint(1000, 9999)}"
+        self.lock = threading.Lock()
+        self.settings_path = Path.home() / ".minidesk" / "settings.json"
+        self.pin = ""
         self.allow_control = True
         self.last_client = None
         self.last_seen = 0.0
-        self.lock = threading.Lock()
         self.log_callback = None
+        self.failures = {}
+        try:
+            pin = json.loads(self.settings_path.read_text(encoding="utf-8"))["pin"]
+            if isinstance(pin, str) and len(pin) == 4 and pin.isascii() and pin.isdigit():
+                self.pin = pin
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        if not self.pin:
+            self.regenerate_pin()
+
+    def set_custom_pin(self, pin):
+        if not isinstance(pin, str) or len(pin) != 4 or not pin.isascii() or not pin.isdigit():
+            return False
+        with self.lock:
+            self.settings_path.parent.mkdir(parents=True, exist_ok=True)
+            temp = self.settings_path.with_suffix(".tmp")
+            temp.write_text(json.dumps({"pin": pin}), encoding="utf-8")
+            os.replace(temp, self.settings_path)
+            self.pin = pin
+            self.failures.clear()
+        return True
 
     def regenerate_pin(self):
+        self.set_custom_pin(f"{secrets.randbelow(9000) + 1000}")
+        return self.pin
+
+    def check_pin(self, address, candidate):
         with self.lock:
-            self.pin = f"{random.randint(1000, 9999)}"
-            return self.pin
+            now = time.monotonic()
+            attempts = self.failures.get(address, deque())
+            while attempts and now - attempts[0] >= 60:
+                attempts.popleft()
+            if len(attempts) >= 5:
+                return False
+            if hmac.compare_digest(str(candidate or "").encode("utf-8"), self.pin.encode("ascii")):
+                self.failures.pop(address, None)
+                return True
+            attempts.append(now)
+            self.failures[address] = attempts
+            return False
 
     def log(self, msg: str):
         if self.log_callback:
@@ -254,7 +294,7 @@ class MiniDeskHandler(BaseHTTPRequestHandler):
 
     def _check_pin(self, query_params, body_pin=None) -> bool:
         pin = self.headers.get("X-Pin") or (query_params.get("pin", [None])[0]) or body_pin
-        return str(pin or "").strip() == STATE.pin
+        return STATE.check_pin(self.client_address[0], str(pin or "").strip())
 
     def do_GET(self):
         parsed = urlparse(self.path)
@@ -354,7 +394,7 @@ class MiniDeskHandler(BaseHTTPRequestHandler):
             elif action == "move_abs":
                 nx = max(0.0, min(1.0, float(data.get("nx", 0.5))))
                 ny = max(0.0, min(1.0, float(data.get("ny", 0.5))))
-                pyautogui.moveTo(int(nx * sw), int(ny * sh))
+                pyautogui.moveTo(min(sw - 1, int(nx * sw)), min(sh - 1, int(ny * sh)))
             elif action == "mouse_down":
                 nx = max(0.0, min(1.0, float(data.get("nx", 0.5))))
                 ny = max(0.0, min(1.0, float(data.get("ny", 0.5))))
@@ -404,7 +444,7 @@ class MiniDeskHandler(BaseHTTPRequestHandler):
                     else:
                         copy_to_windows_clipboard(text)
                         pyautogui.hotkey("ctrl", "v")
-                    STATE.log(f"手機輸入文字：{text[:20]}")
+                    STATE.log("手機輸入文字")
             elif action == "media":
                 mkey = str(data.get("key", "")).lower()
                 allowed_media = {
@@ -568,7 +608,13 @@ def run_gui():
                     info = json.loads(resp.read().decode("utf-8"))
                 latest = str(info.get("pc_version", PC_VERSION)).strip()
                 pc_url = str(info.get("pc_url", "")).strip()
-                if latest == PC_VERSION or not pc_url:
+                if latest != PC_VERSION:
+                    expected_hash = str(info.get("pc_sha256", "")).lower()
+                    if (pc_url != "https://raw.githubusercontent.com/lyc-8900/MiniDesk/main/windows/pc_host.py"
+                            or len(expected_hash) != 64
+                            or any(c not in "0123456789abcdef" for c in expected_hash)):
+                        raise ValueError("更新資訊缺少有效的 SHA-256 或下載位址不符")
+                if latest == PC_VERSION:
                     root.after(0, lambda: (
                         status_var.set(f"目前已經是最新版 (v{PC_VERSION})"),
                         messagebox.showinfo("檢查更新", f"目前已經是最新版 (v{PC_VERSION})！")
@@ -587,9 +633,16 @@ def run_gui():
                             req2 = urllib.request.Request(f"{pc_url}{sep}t={int(time.time())}", headers={"Cache-Control": "no-cache"})
                             with urllib.request.urlopen(req2, timeout=15) as r2:
                                 new_code = r2.read()
+                            if hashlib.sha256(new_code).hexdigest() != expected_hash:
+                                raise ValueError("更新檔案 SHA-256 驗證失敗")
+                            compile(new_code, "pc_host.py", "exec")
                             target_path = os.path.abspath(__file__)
-                            with open(target_path, "wb") as f:
+                            temp_path = target_path + ".new"
+                            import shutil
+                            shutil.copy2(target_path, target_path + ".bak")
+                            with open(temp_path, "wb") as f:
                                 f.write(new_code)
+                            os.replace(temp_path, target_path)
 
                             def restart_app():
                                 messagebox.showinfo("更新完成", f"已成功更新到 v{latest}！\n視窗將自動重啟。")
@@ -607,7 +660,7 @@ def run_gui():
 
                             root.after(0, restart_app)
                         except Exception as ex:
-                            root.after(0, lambda: (
+                            root.after(0, lambda ex=ex: (
                                 status_var.set("更新失敗"),
                                 messagebox.showerror("更新失敗", f"下載新版時發生錯誤：\n{ex}")
                             ))
@@ -616,7 +669,7 @@ def run_gui():
 
                 root.after(0, do_update)
             except Exception as ex:
-                root.after(0, lambda: (
+                root.after(0, lambda ex=ex: (
                     status_var.set("檢查更新失敗（請確認網路連線）"),
                     messagebox.showerror("檢查更新失敗", f"無法連線到 GitHub：\n{ex}")
                 ))
@@ -638,3 +691,4 @@ if __name__ == "__main__":
     t = threading.Thread(target=start_server, daemon=True)
     t.start()
     run_gui()
+

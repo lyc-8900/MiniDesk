@@ -63,6 +63,7 @@ public class MainActivity extends Activity {
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService netExec = Executors.newCachedThreadPool();
+    private final ExecutorService inputExec = Executors.newSingleThreadExecutor();
 
     private LinearLayout connectContainer;
     private LinearLayout remoteContainer;
@@ -93,7 +94,7 @@ public class MainActivity extends Activity {
     private volatile String currentPin = "";
     private volatile int jpegQuality = 65;
 
-    private boolean isDeckMode = false;
+    private volatile boolean isDeckMode = false;
     private boolean isDeckEditMode = false;
     private boolean forceLandscape = false;
 
@@ -222,6 +223,7 @@ public class MainActivity extends Activity {
         super.onDestroy();
         connected = false;
         mainHandler.removeCallbacks(longPressRunnable);
+        inputExec.shutdownNow();
         netExec.shutdownNow();
     }
 
@@ -355,7 +357,7 @@ public class MainActivity extends Activity {
         outer.addView(tip);
 
         Button updateBtn = new Button(this);
-        updateBtn.setText("🔄 檢查 App 更新 (目前 v1.3.0)");
+        updateBtn.setText("🔄 檢查 App 更新 (目前 v1.4.0)");
         updateBtn.setTextColor(Color.parseColor("#CBD5E1"));
         updateBtn.setTextSize(13);
         updateBtn.setAllCaps(false);
@@ -376,8 +378,8 @@ public class MainActivity extends Activity {
     }
 
     private void checkAppUpdate(final Button updateBtn) {
-        final int currentCode = 4;
-        final String currentName = "1.3.0";
+        final int currentCode = 5;
+        final String currentName = "1.4.0";
         final String jsonUrl = "https://raw.githubusercontent.com/lyc-8900/MiniDesk/main/version.json?t=" + System.currentTimeMillis();
         updateBtn.setEnabled(false);
         updateBtn.setText("正在檢查更新…");
@@ -1219,8 +1221,13 @@ public class MainActivity extends Activity {
                 touchMode = MODE_NONE;
                 return true;
 
-            case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
+                mainHandler.removeCallbacks(longPressRunnable);
+                if (isDraggingMouse) sendInput(buildSimple("mouse_up"));
+                touchMode = MODE_NONE;
+                isDraggingMouse = false;
+                return true;
+            case MotionEvent.ACTION_UP:
                 mainHandler.removeCallbacks(longPressRunnable);
                 if (touchMode == MODE_SINGLE && !longPressFired) {
                     float[] norm = imageToNormalized(ev.getX(), ev.getY());
@@ -1485,7 +1492,15 @@ public class MainActivity extends Activity {
                         }
                     } else {
                         failCount++;
+                        if (failCount >= 12 && connected) {
+                            mainHandler.post(() -> {
+                                Toast.makeText(MainActivity.this, "與電腦的連線中斷了", Toast.LENGTH_SHORT).show();
+                                disconnect();
+                            });
+                            break;
+                        }
                     }
+                    conn.disconnect();
                     Thread.sleep(90);
                 } catch (Exception e) {
                     failCount++;
@@ -1507,7 +1522,7 @@ public class MainActivity extends Activity {
     }
 
     private void sendInput(JSONObject payload) {
-        netExec.execute(() -> {
+        inputExec.execute(() -> {
             try {
                 payload.put("pin", currentPin);
                 byte[] body = payload.toString().getBytes(StandardCharsets.UTF_8);
@@ -1535,3 +1550,4 @@ public class MainActivity extends Activity {
         });
     }
 }
+

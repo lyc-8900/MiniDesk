@@ -23,7 +23,7 @@ echo [1/2] 檢查並安裝必要小套件 (mss, pillow, pyautogui)...
 python -c "import mss, PIL, pyautogui" >nul 2>&1
 if %errorlevel% neq 0 (
     python -m pip install --quiet mss pillow pyautogui
-    if %errorlevel% neq 0 (
+    if errorlevel 1 (
         echo [!] 安裝套件失敗，請確認電腦有連上網路後再試一次。
         pause
         exit /b 1
@@ -33,3 +33,4 @@ if %errorlevel% neq 0 (
 echo [2/2] 正在啟動 MiniDesk 電腦端視窗...
 python "%~dp0pc_host.py"
 pause
+
