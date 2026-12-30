@@ -16,7 +16,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-PC_VERSION = "1.3.0"
+PC_VERSION = "1.4.0"
 UPDATE_JSON_URL = "https://raw.githubusercontent.com/lyc-8900/MiniDesk/main/version.json"
 
 try:
