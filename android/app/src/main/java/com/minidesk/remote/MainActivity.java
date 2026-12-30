@@ -357,7 +357,7 @@ public class MainActivity extends Activity {
         outer.addView(tip);
 
         Button updateBtn = new Button(this);
-        updateBtn.setText("🔄 檢查 App 更新 (目前 v1.3.0)");
+        updateBtn.setText("🔄 檢查 App 更新 (目前 v1.4.0)");
         updateBtn.setTextColor(Color.parseColor("#CBD5E1"));
         updateBtn.setTextSize(13);
         updateBtn.setAllCaps(false);
@@ -378,8 +378,8 @@ public class MainActivity extends Activity {
     }
 
     private void checkAppUpdate(final Button updateBtn) {
-        final int currentCode = 4;
-        final String currentName = "1.3.0";
+        final int currentCode = 5;
+        final String currentName = "1.4.0";
         final String jsonUrl = "https://raw.githubusercontent.com/lyc-8900/MiniDesk/main/version.json?t=" + System.currentTimeMillis();
         updateBtn.setEnabled(false);
         updateBtn.setText("正在檢查更新…");
