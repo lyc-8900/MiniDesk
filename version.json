@@ -1,8 +1,8 @@
 {
-  "pc_version": "1.4.0",
+  "pc_version": "1.5.0",
   "pc_url": "https://raw.githubusercontent.com/lyc-8900/MiniDesk/main/windows/pc_host.py",
-  "apk_version_code": 5,
-  "apk_version_name": "1.4.0",
+  "apk_version_code": 6,
+  "apk_version_name": "1.5.0",
   "apk_url": "https://raw.githubusercontent.com/lyc-8900/MiniDesk/main/MiniDesk.apk",
-  "pc_sha256": "8c88c2092bf1fbca9d8463ad12ca482817c9c55a3d4a15410c1b72a16371de3a"
+  "pc_sha256": "aefadcef7a30f8fb758e2e49f3d2b11b59cea48650ab64c46230211d34174013"
 }
