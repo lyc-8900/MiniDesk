@@ -364,7 +364,7 @@ public class MainActivity extends Activity {
         outer.addView(tip);
 
         Button updateBtn = new Button(this);
-        updateBtn.setText("🔄 檢查 App 更新 (目前 v1.5.0)");
+        updateBtn.setText("🔄 檢查 App 更新 (目前 v1.6.0)");
         updateBtn.setTextColor(Color.parseColor("#CBD5E1"));
         updateBtn.setTextSize(13);
         updateBtn.setAllCaps(false);
@@ -385,8 +385,8 @@ public class MainActivity extends Activity {
     }
 
     private void checkAppUpdate(final Button updateBtn) {
-        final int currentCode = 6;
-        final String currentName = "1.5.0";
+        final int currentCode = 7;
+        final String currentName = "1.6.0";
         final String jsonUrl = "https://raw.githubusercontent.com/lyc-8900/MiniDesk/main/version.json?t=" + System.currentTimeMillis();
         updateBtn.setEnabled(false);
         updateBtn.setText("正在檢查更新…");
@@ -924,7 +924,7 @@ public class MainActivity extends Activity {
         final String[] typeLabels = {
                 "媒體與音量控制",
                 "電腦組合快捷鍵",
-                "一鍵打開電腦程式",
+                "一鍵打開電腦程式或路徑",
                 "一鍵打開網頁",
                 "一鍵輸入常用文字"
         };
@@ -951,7 +951,7 @@ public class MainActivity extends Activity {
 
         final String[][] presets = {
                 {"volup (音量+)", "voldown (音量-)", "volmute (靜音)", "playpause (播放/暫停)", "nexttrack (下一首)", "prevtrack (上一首)"},
-                {"ctrl+c (複製)", "ctrl+v (貼上)", "ctrl+z (復原)", "win+shift+s (截圖)", "alt+tab (切換視窗)", "win+d (回桌面)", "win+l (鎖定電腦)", "alt+f4 (關閉視窗)"},
+                {"ctrl+shift+m (Discord 麥克風切換)", "ctrl+c (複製)", "ctrl+v (貼上)", "ctrl+z (復原)", "win+shift+s (截圖)", "alt+tab (切換視窗)", "win+d (回桌面)", "win+l (鎖定電腦)", "alt+f4 (關閉視窗)"},
                 {"calc (計算機)", "notepad (記事本)", "explorer (檔案總管)", "chrome (Chrome)", "discord (Discord)", "spotify (Spotify 網頁版)"},
                 {"https://open.spotify.com", "https://www.youtube.com", "https://www.google.com"},
                 {"自行在上方輸入想自動打出的文字"}
@@ -962,6 +962,8 @@ public class MainActivity extends Activity {
             presetSpin.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, presets[pos]));
             if (pos == 3) {
                 valEt.setHint("輸入網址，例如 https://open.spotify.com");
+            } else if (pos == 2) {
+                valEt.setHint("輸入完整路徑，例如 C:\\Apps\\App.exe");
             } else if (pos == 4) {
                 valEt.setHint("輸入想一鍵打出的文字（支援中文）");
             } else {
@@ -1607,5 +1609,6 @@ public class MainActivity extends Activity {
         });
     }
 }
+
 
 
