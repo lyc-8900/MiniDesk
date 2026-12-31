@@ -16,7 +16,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-PC_VERSION = "1.4.0"
+PC_VERSION = "1.5.0"
 UPDATE_JSON_URL = "https://raw.githubusercontent.com/lyc-8900/MiniDesk/main/version.json"
 
 try:
@@ -63,6 +63,20 @@ def get_local_ips():
             else:
                 ips.append(("家裡 Wi-Fi / 區網", ip))
     except Exception:
+        pass
+
+    # Ask Tailscale directly, since hostname lookup may omit its adapter.
+    try:
+        exe = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Tailscale", "tailscale.exe")
+        result = subprocess.run([exe, "ip", "-4"], capture_output=True, text=True,
+                                timeout=3, check=True,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        for ip in result.stdout.splitlines():
+            ip = ip.strip()
+            if ip and ip not in seen:
+                ips.append(("Tailscale（跨網路）", ip))
+                seen.add(ip)
+    except (OSError, subprocess.SubprocessError):
         pass
 
     # Fallback: probe default route IP
@@ -344,7 +358,11 @@ class MiniDeskHandler(BaseHTTPRequestHandler):
             except ValueError:
                 q = 60
             try:
-                jpg = capture_jpeg(quality=q)
+                try:
+                    width = int(params.get("w", ["1280"])[0])
+                except ValueError:
+                    width = 1280
+                jpg = capture_jpeg(quality=q, max_width=max(640, min(3840, width)))
                 self.send_response(200)
                 self.send_header("Content-Type", "image/jpeg")
                 self.send_header("Content-Length", str(len(jpg)))
@@ -691,4 +709,5 @@ if __name__ == "__main__":
     t = threading.Thread(target=start_server, daemon=True)
     t.start()
     run_gui()
+
 
