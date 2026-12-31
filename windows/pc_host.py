@@ -16,7 +16,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-PC_VERSION = "1.5.0"
+PC_VERSION = "1.6.0"
 UPDATE_JSON_URL = "https://raw.githubusercontent.com/lyc-8900/MiniDesk/main/version.json"
 
 try:
@@ -181,7 +181,70 @@ def set_volume_level(pct: int):
         pass
 
 
+
+_media_lock = threading.Lock()
+_media_state = {"title": "", "updated": 0.0, "busy": False}
+
+_MEDIA_QUERY = r"""
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]
+$null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties, Windows.Media.Control, ContentType=WindowsRuntime]
+$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
+    $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+})[0]
+function AwaitResult($operation, $type) {
+    $task = $asTask.MakeGenericMethod($type).Invoke($null, @($operation))
+    $task.Wait()
+    $task.Result
+}
+$manager = AwaitResult ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
+$session = $manager.GetCurrentSession()
+if ($null -ne $session) {
+    $props = AwaitResult ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
+    @{title=$props.Title; artist=$props.Artist} | ConvertTo-Json -Compress
+}
+"""
+
 def get_now_playing() -> str:
+    if sys.platform != "win32":
+        return ""
+    with _media_lock:
+        now = time.monotonic()
+        if not _media_state["busy"] and now - _media_state["updated"] > 4:
+            _media_state["busy"] = True
+            def refresh():
+                title = ""
+                try:
+                    result = subprocess.run(
+                        ["powershell", "-NoProfile", "-NonInteractive", "-Command", _MEDIA_QUERY],
+                        capture_output=True, timeout=6,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                    if result.returncode == 0 and result.stdout.strip():
+                        info = json.loads(result.stdout.decode("utf-8-sig"))
+                        title = " - ".join(str(info.get(k) or "").strip()
+                                           for k in ("artist", "title") if info.get(k))
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    pass
+                finally:
+                    with _media_lock:
+                        _media_state.update(title=title, updated=time.monotonic(), busy=False)
+            threading.Thread(target=refresh, daemon=True).start()
+        title = _media_state["title"]
+    return title or get_window_title_playing()
+
+def send_media_key(key):
+    if sys.platform != "win32":
+        raise RuntimeError("Windows media controls unavailable")
+    import ctypes
+    codes = {"volumeup": 0xAF, "volumedown": 0xAE, "volumemute": 0xAD,
+             "playpause": 0xB3, "nexttrack": 0xB0, "prevtrack": 0xB1}
+    code = codes[key]
+    ctypes.windll.user32.keybd_event(code, 0, 0, 0)
+    ctypes.windll.user32.keybd_event(code, 0, 2, 0)
+
+def get_window_title_playing() -> str:
     """Detect currently playing song from Spotify Web/PWA or YouTube window titles."""
     if gw is None:
         return ""
@@ -477,7 +540,7 @@ class MiniDeskHandler(BaseHTTPRequestHandler):
                     "prevtrack": "prevtrack",
                 }
                 if mkey in allowed_media:
-                    pyautogui.press(allowed_media[mkey])
+                    send_media_key(allowed_media[mkey])
                     STATE.log(f"Stream Deck 媒體鍵：{mkey}")
             elif action == "hotkey":
                 combo = str(data.get("keys", "")).lower()
@@ -489,7 +552,7 @@ class MiniDeskHandler(BaseHTTPRequestHandler):
                     parts = [p.strip() for p in combo.split("+") if p.strip()]
                     allowed_parts = {
                         "ctrl", "alt", "shift", "win", "c", "v", "x", "z", "y",
-                        "a", "s", "d", "w", "t", "n", "tab", "esc", "enter", "f4", "f5", "printscreen"
+                        "a", "s", "d", "w", "t", "n", "m", "tab", "esc", "enter", "f4", "f5", "printscreen"
                     }
                     if parts and all(p in allowed_parts for p in parts):
                         pyautogui.hotkey(*parts)
@@ -500,7 +563,16 @@ class MiniDeskHandler(BaseHTTPRequestHandler):
                     webbrowser.open(url)
                     STATE.log(f"Stream Deck 開啟網頁：{url}")
             elif action == "open_app":
-                app = str(data.get("app", "")).lower().strip()
+                raw_app = str(data.get("app", "")).strip().strip('"')
+                app = raw_app.lower()
+                path = Path(raw_app)
+                if sys.platform == "win32" and path.is_absolute() and (
+                    path.is_dir() or (path.is_file() and path.suffix.lower() in {".exe", ".lnk"})
+                ):
+                    os.startfile(str(path))
+                    STATE.log("Stream Deck 開啟自訂路徑")
+                    self._send_json(200, {"ok": True})
+                    return
                 if sys.platform == "win32":
                     app_cmds = {
                         "calc": ["calc.exe"],
@@ -709,5 +781,6 @@ if __name__ == "__main__":
     t = threading.Thread(target=start_server, daemon=True)
     t.start()
     run_gui()
+
 
 
