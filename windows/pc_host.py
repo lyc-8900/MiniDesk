@@ -1,4 +1,5 @@
 import io
+import discord_status
 import json
 import os
 import secrets
@@ -444,6 +445,7 @@ class MiniDeskHandler(BaseHTTPRequestHandler):
                 "volume": vol,
                 "muted": muted,
                 "now_playing": song,
+                "discord_mic": discord_status.get_status(),
                 "spotify": _media_state["spotify"],
                 "playing": _media_state["playing"],
                 "position_ms": _media_state["position"],
@@ -815,6 +817,7 @@ def run_gui():
 
 
 if __name__ == "__main__":
+    discord_status.start()
     ensure_pycaw_async()
     t = threading.Thread(target=start_server, daemon=True)
     t.start()
