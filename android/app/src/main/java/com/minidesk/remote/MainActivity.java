@@ -84,6 +84,12 @@ public class MainActivity extends Activity {
     private LinearLayout deckGridContainer;
     private Button deckEditBtn;
     private TextView nowPlayingText;
+    private TextView songTime;
+    private SeekBar songSeek;
+    private Button songPlay;
+    private boolean seekingSong = false;
+    private boolean spotifyPlaying = false;
+    private TextView discordMicState;
     private TextView volumeLabel;
     private SeekBar volumeSeekBar;
     private boolean userSeekingVolume = false;
@@ -587,6 +593,45 @@ public class MainActivity extends Activity {
         nowPlayingText.setEllipsize(TextUtils.TruncateAt.MARQUEE);
         nowPlayingText.setSelected(true);
         statusCard.addView(nowPlayingText);
+        discordMicState = new TextView(this);
+        discordMicState.setText("Discord 麥克風：狀態未知");
+        discordMicState.setTextColor(Color.parseColor("#CBD5E1"));
+        statusCard.addView(discordMicState);
+        Button mic = makeSmallBtn("🎙 切換 Discord 麥克風", "#334155", "#F8FAFC");
+        mic.setOnClickListener(v -> {
+            JSONObject j = new JSONObject();
+            try { j.put("type", "hotkey"); j.put("keys", "ctrl+shift+m"); sendInput(j); }
+            catch (Exception ignored) {}
+        });
+        statusCard.addView(mic);
+        LinearLayout transport = new LinearLayout(this);
+        transport.setGravity(Gravity.CENTER);
+        Button previous = makeSmallBtn("上一首", "#334155", "#F8FAFC");
+        previous.setOnClickListener(v -> spotifyCommand("previous", 0));
+        transport.addView(previous);
+        songPlay = makeSmallBtn("播放", "#2563EB", "#F8FAFC");
+        songPlay.setOnClickListener(v -> spotifyCommand(spotifyPlaying ? "pause" : "play", 0));
+        transport.addView(songPlay);
+        Button next = makeSmallBtn("下一首", "#334155", "#F8FAFC");
+        next.setOnClickListener(v -> spotifyCommand("next", 0));
+        transport.addView(next);
+        statusCard.addView(transport);
+        songTime = new TextView(this);
+        songTime.setTextColor(Color.parseColor("#93C5FD"));
+        songTime.setText("0:00 / 0:00");
+        statusCard.addView(songTime);
+        songSeek = new SeekBar(this);
+        songSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar bar, int progress, boolean user) {
+                if (user) songTime.setText(formatSongTime(progress) + " / " + formatSongTime(bar.getMax()));
+            }
+            public void onStartTrackingTouch(SeekBar bar) { seekingSong = true; }
+            public void onStopTrackingTouch(SeekBar bar) {
+                seekingSong = false;
+                spotifyCommand("seek", bar.getProgress());
+            }
+        });
+        statusCard.addView(songSeek);
 
         LinearLayout volRow = new LinearLayout(this);
         volRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1512,6 +1557,32 @@ public class MainActivity extends Activity {
                                 } else {
                                     nowPlayingText.setText("🎵 正在播放：" + song);
                                 }
+                                if (discordMicState != null) {
+                                    String mic = st.optString("discord_mic", "unavailable");
+                                    String label;
+                                    switch (mic) {
+                                        case "open": label = "開啟"; break;
+                                        case "muted": label = "已靜音"; break;
+                                        case "server_muted": label = "伺服器已靜音"; break;
+                                        case "deafened": label = "已關閉聽覺"; break;
+                                        case "not_in_voice": label = "未在可見的語音頻道"; break;
+                                        default: label = "狀態未知"; break;
+                                    }
+                                    discordMicState.setText("Discord 麥克風：" + label);
+                                    discordMicState.setTextColor(Color.parseColor(
+                                        "open".equals(mic) ? "#4ADE80" : "muted".equals(mic) ? "#F87171" : "#CBD5E1"));
+                                }
+                                boolean available = st.optBoolean("spotify", false);
+                                spotifyPlaying = st.optBoolean("playing", false);
+                                songPlay.setText(spotifyPlaying ? "暫停" : "播放");
+                                if (!seekingSong) {
+                                    int duration = Math.max(0, st.optInt("duration_ms", 0));
+                                    int position = Math.max(0, Math.min(duration, st.optInt("position_ms", 0)));
+                                    songSeek.setMax(Math.max(1, duration));
+                                    songSeek.setProgress(position);
+                                    songSeek.setEnabled(available && duration > 0);
+                                    songTime.setText(formatSongTime(position) + " / " + formatSongTime(duration));
+                                }
                                 if (vol >= 0 && !userSeekingVolume) {
                                     volumeSeekBar.setProgress(vol);
                                     volumeLabel.setText(muted ? ("🔇 已靜音 (" + vol + "%)") : ("🔊 音量：" + vol + "%"));
@@ -1580,6 +1651,22 @@ public class MainActivity extends Activity {
         });
     }
 
+    private String formatSongTime(int ms) {
+        int seconds = ms / 1000;
+        return String.format(java.util.Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
+    }
+
+    private void spotifyCommand(String command, int position) {
+        if (!connected) return;
+        try {
+            JSONObject j = new JSONObject();
+            j.put("type", "spotify");
+            j.put("command", command);
+            j.put("position_ms", position);
+            sendInput(j);
+        } catch (Exception ignored) {}
+    }
+
     private void sendInput(JSONObject payload) {
         inputExec.execute(() -> {
             try {
@@ -1609,6 +1696,7 @@ public class MainActivity extends Activity {
         });
     }
 }
+
 
 
 

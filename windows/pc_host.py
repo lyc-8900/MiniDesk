@@ -1,4 +1,5 @@
 import io
+import discord_status
 import json
 import os
 import secrets
@@ -183,7 +184,7 @@ def set_volume_level(pct: int):
 
 
 _media_lock = threading.Lock()
-_media_state = {"title": "", "updated": 0.0, "busy": False}
+_media_state = {"title": "", "updated": 0.0, "busy": False, "position": 0, "duration": 0, "playing": False, "spotify": False}
 
 _MEDIA_QUERY = r"""
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -200,10 +201,15 @@ function AwaitResult($operation, $type) {
     $task.Result
 }
 $manager = AwaitResult ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager])
-$session = $manager.GetCurrentSession()
+$session = $manager.GetSessions() | Where-Object { $_.SourceAppUserModelId -match 'Spotify' } | Select-Object -First 1
 if ($null -ne $session) {
     $props = AwaitResult ($session.TryGetMediaPropertiesAsync()) ([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties])
-    @{title=$props.Title; artist=$props.Artist} | ConvertTo-Json -Compress
+    $timeline = $session.GetTimelineProperties()
+    $playback = $session.GetPlaybackInfo()
+    @{title=$props.Title; artist=$props.Artist; spotify=$true;
+      position=[long]$timeline.Position.TotalMilliseconds;
+      duration=[long]$timeline.EndTime.TotalMilliseconds;
+      playing=($playback.PlaybackStatus.ToString() -eq 'Playing')} | ConvertTo-Json -Compress
 }
 """
 
@@ -216,6 +222,7 @@ def get_now_playing() -> str:
             _media_state["busy"] = True
             def refresh():
                 title = ""
+                info = {}
                 try:
                     result = subprocess.run(
                         ["powershell", "-NoProfile", "-NonInteractive", "-Command", _MEDIA_QUERY],
@@ -229,10 +236,36 @@ def get_now_playing() -> str:
                     pass
                 finally:
                     with _media_lock:
-                        _media_state.update(title=title, updated=time.monotonic(), busy=False)
+                        _media_state.update(title=title, updated=time.monotonic(), busy=False,
+                                            position=int(info.get("position", 0)),
+                                            duration=int(info.get("duration", 0)),
+                                            playing=bool(info.get("playing", False)),
+                                            spotify=bool(info.get("spotify", False)))
             threading.Thread(target=refresh, daemon=True).start()
         title = _media_state["title"]
     return title or get_window_title_playing()
+
+def spotify_control(command, position_ms=0):
+    if sys.platform != "win32":
+        raise RuntimeError("Windows media controls unavailable")
+    methods = {"play": "TryPlayAsync", "pause": "TryPauseAsync",
+               "next": "TrySkipNextAsync", "previous": "TrySkipPreviousAsync"}
+    if command not in methods and command != "seek":
+        raise ValueError("Unknown Spotify command")
+    prefix = _MEDIA_QUERY.split("$session =")[0]
+    call = ("$session.TryChangePlaybackPositionAsync(" + str(max(0, min(86400000, int(position_ms))) * 10000) + "L)"
+            if command == "seek" else "$session." + methods[command] + "()")
+    script = prefix + """
+$session = $manager.GetSessions() | Where-Object { $_.SourceAppUserModelId -match 'Spotify' } | Select-Object -First 1
+if ($null -eq $session) { exit 2 }
+""" + "$ok = AwaitResult (" + call + ") ([bool])\nif (-not $ok) { exit 3 }"
+    result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                            capture_output=True, timeout=8,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if result.returncode:
+        raise RuntimeError("Spotify 未提供此控制或目前沒有工作階段")
+    with _media_lock:
+        _media_state["updated"] = 0.0
 
 def send_media_key(key):
     if sys.platform != "win32":
@@ -412,6 +445,11 @@ class MiniDeskHandler(BaseHTTPRequestHandler):
                 "volume": vol,
                 "muted": muted,
                 "now_playing": song,
+                "discord_mic": discord_status.get_status(),
+                "spotify": _media_state["spotify"],
+                "playing": _media_state["playing"],
+                "position_ms": _media_state["position"],
+                "duration_ms": _media_state["duration"],
             })
             return
 
@@ -526,6 +564,8 @@ class MiniDeskHandler(BaseHTTPRequestHandler):
                         copy_to_windows_clipboard(text)
                         pyautogui.hotkey("ctrl", "v")
                     STATE.log("手機輸入文字")
+            elif action == "spotify":
+                spotify_control(str(data.get("command", "")), data.get("position_ms", 0))
             elif action == "media":
                 mkey = str(data.get("key", "")).lower()
                 allowed_media = {
@@ -777,10 +817,12 @@ def run_gui():
 
 
 if __name__ == "__main__":
+    discord_status.start()
     ensure_pycaw_async()
     t = threading.Thread(target=start_server, daemon=True)
     t.start()
     run_gui()
+
 
 
 
