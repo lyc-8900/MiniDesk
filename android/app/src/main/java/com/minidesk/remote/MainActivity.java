@@ -89,6 +89,7 @@ public class MainActivity extends Activity {
     private Button songPlay;
     private boolean seekingSong = false;
     private boolean spotifyPlaying = false;
+    private TextView discordMicState;
     private TextView volumeLabel;
     private SeekBar volumeSeekBar;
     private boolean userSeekingVolume = false;
@@ -592,10 +593,10 @@ public class MainActivity extends Activity {
         nowPlayingText.setEllipsize(TextUtils.TruncateAt.MARQUEE);
         nowPlayingText.setSelected(true);
         statusCard.addView(nowPlayingText);
-        TextView micState = new TextView(this);
-        micState.setText("Discord 麥克風：狀態未知（快捷鍵模式）");
-        micState.setTextColor(Color.parseColor("#CBD5E1"));
-        statusCard.addView(micState);
+        discordMicState = new TextView(this);
+        discordMicState.setText("Discord 麥克風：狀態未知");
+        discordMicState.setTextColor(Color.parseColor("#CBD5E1"));
+        statusCard.addView(discordMicState);
         Button mic = makeSmallBtn("🎙 切換 Discord 麥克風", "#334155", "#F8FAFC");
         mic.setOnClickListener(v -> {
             JSONObject j = new JSONObject();
@@ -1555,6 +1556,21 @@ public class MainActivity extends Activity {
                                     nowPlayingText.setText("🎵 目前沒有偵測到播放中的歌曲");
                                 } else {
                                     nowPlayingText.setText("🎵 正在播放：" + song);
+                                }
+                                if (discordMicState != null) {
+                                    String mic = st.optString("discord_mic", "unavailable");
+                                    String label;
+                                    switch (mic) {
+                                        case "open": label = "開啟"; break;
+                                        case "muted": label = "已靜音"; break;
+                                        case "server_muted": label = "伺服器已靜音"; break;
+                                        case "deafened": label = "已關閉聽覺"; break;
+                                        case "not_in_voice": label = "未在可見的語音頻道"; break;
+                                        default: label = "狀態未知"; break;
+                                    }
+                                    discordMicState.setText("Discord 麥克風：" + label);
+                                    discordMicState.setTextColor(Color.parseColor(
+                                        "open".equals(mic) ? "#4ADE80" : "muted".equals(mic) ? "#F87171" : "#CBD5E1"));
                                 }
                                 boolean available = st.optBoolean("spotify", false);
                                 spotifyPlaying = st.optBoolean("playing", false);
