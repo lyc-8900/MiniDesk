@@ -93,6 +93,9 @@ public class MainActivity extends Activity {
     private volatile String baseUrl = "";
     private volatile String currentPin = "";
     private volatile int jpegQuality = 65;
+    private volatile int streamWidth = 1280;
+    private volatile int targetFps = 10;
+    private static final int[] STREAM_WIDTHS = {640, 960, 1280, 1920, 2560, 3840};
 
     private volatile boolean isDeckMode = false;
     private boolean isDeckEditMode = false;
@@ -188,6 +191,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        SharedPreferences streamPrefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        jpegQuality = Math.max(20, Math.min(90, streamPrefs.getInt("stream_quality", 65)));
+        streamWidth = Math.max(640, Math.min(3840, streamPrefs.getInt("stream_width", 1280)));
+        targetFps = Math.max(1, Math.min(60, streamPrefs.getInt("stream_fps", 10)));
         loadDeckItems();
 
         FrameLayout root = new FrameLayout(this);
@@ -357,7 +364,7 @@ public class MainActivity extends Activity {
         outer.addView(tip);
 
         Button updateBtn = new Button(this);
-        updateBtn.setText("🔄 檢查 App 更新 (目前 v1.4.0)");
+        updateBtn.setText("🔄 檢查 App 更新 (目前 v1.5.0)");
         updateBtn.setTextColor(Color.parseColor("#CBD5E1"));
         updateBtn.setTextSize(13);
         updateBtn.setAllCaps(false);
@@ -378,8 +385,8 @@ public class MainActivity extends Activity {
     }
 
     private void checkAppUpdate(final Button updateBtn) {
-        final int currentCode = 5;
-        final String currentName = "1.4.0";
+        final int currentCode = 6;
+        final String currentName = "1.5.0";
         final String jsonUrl = "https://raw.githubusercontent.com/lyc-8900/MiniDesk/main/version.json?t=" + System.currentTimeMillis();
         updateBtn.setEnabled(false);
         updateBtn.setText("正在檢查更新…");
@@ -467,8 +474,8 @@ public class MainActivity extends Activity {
         lpZ.rightMargin = dp(6);
         topBar.addView(zoomResetBtn, lpZ);
 
-        qualityBtn = makeSmallBtn("標準", "#1E293B", "#E2E8F0");
-        qualityBtn.setOnClickListener(v -> cycleQuality());
+        qualityBtn = makeSmallBtn("串流設定", "#1E293B", "#E2E8F0");
+        qualityBtn.setOnClickListener(v -> showStreamSettings());
         LinearLayout.LayoutParams lpQ = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lpQ.rightMargin = dp(6);
@@ -1305,17 +1312,65 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    private void cycleQuality() {
-        if (jpegQuality == 65) {
-            jpegQuality = 85;
-            qualityBtn.setText("清晰");
-        } else if (jpegQuality == 85) {
-            jpegQuality = 35;
-            qualityBtn.setText("省流量");
-        } else {
-            jpegQuality = 65;
-            qualityBtn.setText("標準");
-        }
+    private void showStreamSettings() {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(20), dp(8), dp(20), dp(8));
+        int[] values = {jpegQuality, targetFps, streamWidth};
+        addStreamSlider(panel, "JPEG 畫質", 20, 90, jpegQuality, values, 0);
+        addStreamSlider(panel, "目標幀率（FPS）", 1, 60, targetFps, values, 1);
+        int index = 0;
+        for (int i = 0; i < STREAM_WIDTHS.length; i++)
+            if (STREAM_WIDTHS[i] == streamWidth) index = i;
+        TextView widthLabel = new TextView(this);
+        widthLabel.setText("最大畫面寬度：" + STREAM_WIDTHS[index] + " px");
+        panel.addView(widthLabel);
+        SeekBar widthBar = new SeekBar(this);
+        widthBar.setMax(STREAM_WIDTHS.length - 1);
+        widthBar.setProgress(index);
+        widthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar bar, int progress, boolean user) {
+                values[2] = STREAM_WIDTHS[progress];
+                widthLabel.setText("最大畫面寬度：" + values[2] + " px");
+            }
+            public void onStartTrackingTouch(SeekBar bar) {}
+            public void onStopTrackingTouch(SeekBar bar) {}
+        });
+        panel.addView(widthBar);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(panel);
+        new AlertDialog.Builder(this).setTitle("串流設定").setView(scroll)
+            .setPositiveButton("儲存", (dialog, which) -> saveStreamSettings(values))
+            .setNeutralButton("遊戲預設", (dialog, which) -> saveStreamSettings(new int[]{60, 60, 1280}))
+            .setNegativeButton("取消", null).show();
+    }
+
+    private void addStreamSlider(LinearLayout panel, String title, int min, int max,
+                                 int initial, int[] values, int slot) {
+        TextView label = new TextView(this);
+        label.setText(title + "：" + initial);
+        panel.addView(label);
+        SeekBar bar = new SeekBar(this);
+        bar.setMax(max - min);
+        bar.setProgress(initial - min);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar b, int progress, boolean user) {
+                values[slot] = min + progress;
+                label.setText(title + "：" + values[slot]);
+            }
+            public void onStartTrackingTouch(SeekBar b) {}
+            public void onStopTrackingTouch(SeekBar b) {}
+        });
+        panel.addView(bar);
+    }
+
+    private void saveStreamSettings(int[] values) {
+        jpegQuality = values[0];
+        targetFps = values[1];
+        streamWidth = values[2];
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit()
+            .putInt("stream_quality", jpegQuality).putInt("stream_fps", targetFps)
+            .putInt("stream_width", streamWidth).apply();
     }
 
     private JSONObject buildSimple(String type) {
@@ -1472,8 +1527,9 @@ public class MainActivity extends Activity {
                     continue;
                 }
 
+                long frameStart = System.nanoTime();
                 try {
-                    URL url = new URL(baseUrl + "/frame?pin=" + currentPin + "&q=" + jpegQuality);
+                    URL url = new URL(baseUrl + "/frame?pin=" + currentPin + "&q=" + jpegQuality + "&w=" + streamWidth);
                     HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                     conn.setConnectTimeout(3000);
                     conn.setReadTimeout(4000);
@@ -1501,7 +1557,8 @@ public class MainActivity extends Activity {
                         }
                     }
                     conn.disconnect();
-                    Thread.sleep(90);
+                    long remaining = 1_000_000_000L / targetFps - (System.nanoTime() - frameStart);
+                    if (remaining > 0) java.util.concurrent.TimeUnit.NANOSECONDS.sleep(remaining);
                 } catch (Exception e) {
                     failCount++;
                     if (failCount >= 12 && connected) {
@@ -1550,4 +1607,5 @@ public class MainActivity extends Activity {
         });
     }
 }
+
 
